@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
-import { PDFParse } from 'pdf-parse'
+import { extractText, getDocumentProxy } from 'unpdf'
 import { GoogleGenAI } from '@google/genai'
 
 export const runtime = 'nodejs'
@@ -14,7 +14,6 @@ const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY })
 
 export async function POST(request) {
   try {
-    // 1. Verificar que el usuario está autenticado
     const authHeader = request.headers.get('authorization')
     const token = authHeader?.replace('Bearer ', '')
 
@@ -28,7 +27,6 @@ export async function POST(request) {
       return NextResponse.json({ error: 'Token inválido' }, { status: 401 })
     }
 
-    // 2. Leer el PDF enviado
     const formData = await request.formData()
     const file = formData.get('file')
 
@@ -39,19 +37,15 @@ export async function POST(request) {
     const arrayBuffer = await file.arrayBuffer()
     const buffer = Buffer.from(arrayBuffer)
 
-    // 3. Extraer el texto
-    const parser = new PDFParse({ data: buffer })
-    const pdfData = await parser.getText()
-    const text = pdfData.text
-    await parser.destroy()
+    const pdf = await getDocumentProxy(new Uint8Array(buffer))
+    const { text } = await extractText(pdf, { mergePages: true })
 
     if (!text || text.trim().length === 0) {
       return NextResponse.json({ error: 'No se pudo extraer texto del PDF' }, { status: 400 })
     }
 
-    const textoRecortado = text.slice(0, 30000) // margen de seguridad de tokens
+    const textoRecortado = text.slice(0, 30000)
 
-    // 4. Pedir el resumen a Gemini
     const response = await ai.models.generateContent({
       model: 'gemini-flash-latest',
       contents: `Resume el siguiente texto de forma clara y concisa, en español, destacando las ideas principales:\n\n${textoRecortado}`,
